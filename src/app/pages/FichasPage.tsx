@@ -1,3 +1,4 @@
+import { coincideBusquedaFicha } from "../lib/busquedaFicha";
 import { HoraInput } from "../components/HoraInput";
 import { diasEvento, diasDelPeriodo, periodosSolapan } from "../lib/periodoEvento";
 import { useState, useMemo, useEffect, useRef } from "react";
@@ -975,6 +976,8 @@ export function FichasPage() {
   });
   const [estadoFilter, setEstadoFilter] = useState<"Todos" | EstadoPago>("Todos");
   const [dateRange, setDateRange] = useState<DateRange | undefined>(undefined);
+  const [creditoFilter, setCreditoFilter] = useState<"Todos" | "credito" | "sin_credito">("Todos");
+  const [modalidadFilter, setModalidadFilter] = useState<"Todos" | "cumpleanos" | "delivery">("Todos");
   const [contactDateRange, setContactDateRange] = useState<DateRange | undefined>(undefined);
   const createFichaLockRef = useRef(false);
   const abonoSolicitudRef = useRef<string>(crypto.randomUUID());
@@ -1390,10 +1393,9 @@ export function FichasPage() {
     : ["Todos", ...Array.from(new Set(fichas.filter(f => f.brand === brand).map(f => f.distrito)))];
 
   const filteredFichas = fichas.filter(ficha => {
-    const matchesSearch = ficha.cliente_nombre.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (ficha.titulo || "").toLowerCase().includes(searchTerm.toLowerCase()) ||
-      ficha.direccion.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      ficha.distrito.toLowerCase().includes(searchTerm.toLowerCase());
+    const matchesSearch = coincideBusquedaFicha(ficha, searchTerm);
+    const matchesCredito = creditoFilter === "Todos" || (creditoFilter === "credito" ? !ficha.es_cotizacion && ficha.es_credito === true : ficha.es_credito !== true);
+    const matchesModalidad = modalidadFilter === "Todos" || ficha.transporte === modalidadFilter;
     const matchesDistrito = selectedDistrito === "Todos" || ficha.distrito === selectedDistrito;
     const matchesEstado = estadoFilter === "Todos" || getEstadoPago(ficha) === estadoFilter;
     const matchesBrand = ficha.brand === brand; // Solo mostrar fichas de la marca actual
@@ -1403,7 +1405,7 @@ export function FichasPage() {
     const inicioFicha=(ficha.fecha_evento||ficha.fecha||"").slice(0,10), finFicha=(ficha.fecha_evento_fin||inicioFicha).slice(0,10);
     const matchesFecha = (!dateRange?.from || finFicha >= getLocalDateString(dateRange.from)) && (!dateRange?.to || inicioFicha <= getLocalDateString(dateRange.to));
     const matchesFechaContacto = matchesRange((ficha.fecha_reserva || ficha.fecha || "").slice(0, 10), contactDateRange);
-    return matchesSearch && matchesDistrito && matchesEstado && matchesBrand && matchesFecha && matchesFechaContacto;
+    return matchesSearch && matchesDistrito && matchesEstado && matchesBrand && matchesFecha && matchesFechaContacto && matchesCredito && matchesModalidad;
   }).sort((a, b) => {
     if (sortBy === "created_desc") return (b.created_at || "").localeCompare(a.created_at || "");
     if (sortBy === "created_asc") return (a.created_at || "").localeCompare(b.created_at || "");
@@ -1449,7 +1451,7 @@ export function FichasPage() {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, selectedDistrito, estadoFilter, dateRange, contactDateRange, brand, sortBy]);
+  }, [searchTerm, selectedDistrito, estadoFilter, creditoFilter, modalidadFilter, dateRange, contactDateRange, brand, sortBy]);
 
   // Financial stats
   const stats = useMemo(() => {
@@ -3504,19 +3506,35 @@ export function FichasPage() {
 
       {/* Filters */}
       <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-6 mb-6 space-y-4">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <DateRangePicker label="Fecha de contacto del cliente" selectedRange={contactDateRange}
-            onRangeChange={setContactDateRange} onClear={() => setContactDateRange(undefined)} />
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <DateRangePicker label="Fecha del evento" selectedRange={dateRange}
             onRangeChange={(range) => {
               setDateRange(range);
               if (range?.from && (sortBy === "created_desc" || sortBy === "created_asc")) setSortBy("evento_asc");
             }}
             onClear={() => setDateRange(undefined)} />
+          <label className="block text-sm text-gray-600 dark:text-gray-300">
+            <span className="block mb-2">Reserva a crédito</span>
+            <select aria-label="Filtrar reservas a crédito" value={creditoFilter} onChange={e => setCreditoFilter(e.target.value as typeof creditoFilter)}
+              className="w-full px-4 py-2.5 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-brand-orange">
+              <option value="Todos">Todas las reservas</option>
+              <option value="credito">A crédito</option>
+              <option value="sin_credito">Sin crédito</option>
+            </select>
+          </label>
+          <label className="block text-sm text-gray-600 dark:text-gray-300">
+            <span className="block mb-2">Modalidad</span>
+            <select aria-label="Filtrar por modalidad" value={modalidadFilter} onChange={e => setModalidadFilter(e.target.value as typeof modalidadFilter)}
+              className="w-full px-4 py-2.5 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-brand-orange">
+              <option value="Todos">Evento y delivery</option>
+              <option value="cumpleanos">Evento</option>
+              <option value="delivery">Delivery</option>
+            </select>
+          </label>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <span className="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-300"><CreditCard className="w-4 h-4" /> Crédito</span>
-          <div role="group" aria-label="Filtrar por estado de crédito" className="flex flex-wrap gap-2">
+          <span className="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-300"><CreditCard className="w-4 h-4" /> Estado de pago</span>
+          <div role="group" aria-label="Filtrar por estado de pago" className="flex flex-wrap gap-2">
             {([
               { value: "Todos", label: "Todos" },
               { value: "pagado", label: "Completado" },
@@ -3530,11 +3548,22 @@ export function FichasPage() {
             ))}
           </div>
         </div>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <details className="w-full sm:w-auto sm:min-w-72">
+            <summary className="cursor-pointer text-sm text-gray-600 dark:text-gray-300 py-2">Más filtros{contactDateRange?.from || contactDateRange?.to ? " · Fecha de contacto activa" : ""}</summary>
+            <div className="mt-2">
+              <DateRangePicker label="Fecha de contacto del cliente" selectedRange={contactDateRange}
+                onRangeChange={setContactDateRange} onClear={() => setContactDateRange(undefined)} />
+            </div>
+          </details>
+          <button type="button" onClick={() => { setSearchTerm(""); setSelectedDistrito("Todos"); setEstadoFilter("Todos"); setCreditoFilter("Todos"); setModalidadFilter("Todos"); setDateRange(undefined); setContactDateRange(undefined); }}
+            className="text-sm text-brand-orange hover:underline py-2">Limpiar filtros</button>
+        </div>
         <div className="flex flex-col lg:flex-row gap-4 items-start lg:items-center justify-between">
           <div className="flex-1 w-full lg:max-w-md">
             <div className="relative">
               <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
-              <input type="text" placeholder="Buscar por cliente, dirección o distrito..." value={searchTerm}
+              <input type="text" aria-label="Buscar fichas" placeholder="Buscar por N.º de ficha, cliente o distrito..." value={searchTerm}
                 onChange={e => setSearchTerm(e.target.value)}
                 className="w-full pl-12 pr-4 py-3 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand-orange focus:border-transparent" />
             </div>
