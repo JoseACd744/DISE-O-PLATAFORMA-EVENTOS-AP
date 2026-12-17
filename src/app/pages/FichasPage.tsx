@@ -295,6 +295,14 @@ const TIPOS_EVENTO = [
   "Otros",
 ] as const;
 
+interface OcupacionCarrito {
+  carrito_id: number;
+  ficha_id: number;
+  brand: string;
+  desde: string;
+  hasta: string | null;
+}
+
 interface CarritoConflict {
   carrito_id: number;
   carrito_modelo: string;
@@ -923,6 +931,8 @@ function mapFichaApi(f: any): Ficha {
 
 export function FichasPage() {
   const [fichas, setFichas] = useState<Ficha[]>([]);
+  // Los carritos son de ambas marcas: fichas de la OTRA marca que los usan (la lista local solo trae las propias).
+  const [carritosOtraMarca, setCarritosOtraMarca] = useState<OcupacionCarrito[]>([]);
   const [loading, setLoading] = useState(false);
   const [imprimiendoFichas, setImprimiendoFichas] = useState(false);
   const [fichasSeleccionadasIds, setFichasSeleccionadasIds] = useState<Set<number>>(() => new Set());
@@ -1089,9 +1099,14 @@ export function FichasPage() {
     }
   };
 
+  const carritoEnOtraMarca = (carritoId: number, eventDate?: string): OcupacionCarrito[] =>
+    carritosOtraMarca.filter((o) => o.carrito_id === carritoId &&
+      (!eventDate || periodosSolapan(eventDate.split("T")[0], formData.fecha_evento_fin, o.desde, o.hasta)));
+
   // Obtener disponibilidad dinámica de un carrito según los eventos ya registrados
   const getDynamicCarritoEstado = (carritoId: number, eventDate?: string): string => {
     if (formData.es_cotizacion) return "Disponible";
+    if (carritoEnOtraMarca(carritoId, eventDate).length) return "Ocupado";
     const excludeId = editingFichaId;
     if (!eventDate) {
       const busy = fichas.filter(f => !f.es_cotizacion).some((f) => f.id !== excludeId && f.carritoIds?.includes(carritoId));
@@ -1123,7 +1138,21 @@ export function FichasPage() {
   };
 
   // Fechas en que un carrito ya está asignado (para el calendario)
-  const getFechasOcupadasCarrito = (carritoId: number): Date[] => fichas.filter(f=>!f.es_cotizacion && f.id !== editingFichaId && f.carritoIds?.includes(carritoId)).flatMap(f=>diasDelPeriodo(f.fecha_evento||f.fecha,f.fecha_evento_fin).map(day=>new Date(day+"T00:00:00")));
+  const getFechasOcupadasCarrito = (carritoId: number): Date[] => [
+    ...fichas.filter(f=>!f.es_cotizacion && f.id !== editingFichaId && f.carritoIds?.includes(carritoId)).flatMap(f=>diasDelPeriodo(f.fecha_evento||f.fecha,f.fecha_evento_fin)),
+    ...carritoEnOtraMarca(carritoId).flatMap(o=>diasDelPeriodo(o.desde,o.hasta)),
+  ].map(day=>new Date(day+"T00:00:00"));
+
+  // Al abrir el formulario se trae la ocupación de carritos de la otra marca (desde 90 días atrás).
+  useEffect(() => {
+    if (!showAddModal) return;
+    let activo = true;
+    const desde = new Date(Date.now() - 90 * 864e5).toISOString().slice(0, 10);
+    apiRequest<OcupacionCarrito[]>(`/carritos/ocupacion?from=${desde}`)
+      .then((filas) => { if (activo) setCarritosOtraMarca(filas.filter((o) => o.brand !== brand)); })
+      .catch(() => { if (activo) setCarritosOtraMarca([]); });
+    return () => { activo = false; };
+  }, [showAddModal, brand]);
 
   const availableClients = useMemo(
     () => clients.filter((c) => c.status === "active"),
@@ -3356,7 +3385,9 @@ export function FichasPage() {
           return fichas
             .filter((f) => !f.es_cotizacion && f.id !== editingFichaId && (esInflable ? f.inflableIds : f.carritoIds)?.includes(id)
               && periodosSolapan(fecha, formData.fecha_evento_fin, f.fecha_evento || f.fecha, f.fecha_evento_fin))
-            .map((f) => ({ fichaId: f.id, titulo: getFichaTitulo(f), cliente: f.cliente_nombre, fecha: f.fecha_evento || f.fecha }));
+            .map((f) => ({ fichaId: f.id, titulo: getFichaTitulo(f), cliente: f.cliente_nombre, fecha: f.fecha_evento || f.fecha }))
+            .concat(esInflable ? [] : carritoEnOtraMarca(id, fecha).map((o) => ({
+              fichaId: o.ficha_id, titulo: `Ficha #${o.ficha_id} de ${o.brand === "jugueton" ? "Juguetón" : "D'Onofrio"}`, cliente: "", fecha: o.desde })));
         };
         const orden = { libre: 0, "en-esta-ficha": 1, ocupada: 2, mantenimiento: 3 } as const;
         const otras: OtraUnidad[] = lista
